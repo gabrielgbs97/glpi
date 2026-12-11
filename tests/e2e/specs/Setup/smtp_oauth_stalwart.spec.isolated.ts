@@ -50,6 +50,8 @@ const SMTP_HOST      = process.env.STALWART_E2E_SMTP_HOST ?? 'mail.example.org';
 const LOGIN          = 'glpi@example.org';
 const EMAIL          = 'suport@example.org';
 const PASSWORD       = process.env.STALWART_E2E_PASSWORD ?? 'suport-e2e-pass';
+const OTHER_EMAIL    = 'other@example.org';
+const OTHER_PASSWORD = process.env.STALWART_E2E_OTHER_PASSWORD ?? 'other-e2e-pass';
 const CLIENT_ID      = process.env.STALWART_E2E_CLIENT_ID ?? 'glpi-e2e';
 const CLIENT_SECRET  = process.env.STALWART_E2E_CLIENT_SECRET ?? 'glpi-e2e-secret';
 
@@ -65,6 +67,22 @@ const INITIAL_CONFIG = {
     'smtp_sender'          : '',
 };
 
+/**
+ * The Stalwart provider is only available in the tests, it is not part of the
+ * providers proposed by the dropdown, even when it is the configured one.
+ */
+async function doSelectStalwartProvider(page: Page): Promise<void>
+{
+    // eslint-disable-next-line playwright/no-raw-locators
+    await page.locator('select[name="smtp_oauth_provider"]').evaluate(
+        (select: HTMLSelectElement, provider: string) => {
+            select.add(new Option(provider, provider, true, true));
+            select.dispatchEvent(new Event('change', { bubbles: true }));
+        },
+        PROVIDER_CLASS
+    );
+}
+
 async function doConfigureSmtpOauth(glpi_page: GlpiPage, smtp_login: string): Promise<void>
 {
     const page = glpi_page.page;
@@ -76,16 +94,7 @@ async function doConfigureSmtpOauth(glpi_page: GlpiPage, smtp_login: string): Pr
         'SMTP+OAUTH'
     );
 
-    // The Stalwart provider is only available in the tests, it is not part
-    // of the providers proposed by the dropdown.
-    // eslint-disable-next-line playwright/no-raw-locators
-    await page.locator('select[name="smtp_oauth_provider"]').evaluate(
-        (select: HTMLSelectElement, provider: string) => {
-            select.add(new Option(provider, provider, true, true));
-            select.dispatchEvent(new Event('change', { bubbles: true }));
-        },
-        PROVIDER_CLASS
-    );
+    await doSelectStalwartProvider(page);
 
     await page.getByLabel('Client ID').fill(CLIENT_ID);
     await page.getByLabel('Client secret').fill(CLIENT_SECRET);
@@ -103,12 +112,12 @@ async function doConfigureSmtpOauth(glpi_page: GlpiPage, smtp_login: string): Pr
     await page.getByRole('button', { name: 'Save' }).click();
 }
 
-async function doAuthorizeOnStalwart(page: Page, username: string): Promise<void>
+async function doAuthorizeOnStalwart(page: Page, username: string, password: string = PASSWORD): Promise<void>
 {
     // GLPI redirects to the Stalwart authorization page.
     await expect(page).toHaveURL(/\/login\?/);
     await page.getByLabel('Username').fill(username);
-    await page.getByLabel('Password', { exact: true }).fill(PASSWORD);
+    await page.getByLabel('Password', { exact: true }).fill(password);
     await page.getByRole('button', { name: 'Sign in', exact: true }).click();
 
     // Consent screen, not displayed when the application was already allowed.
@@ -121,6 +130,30 @@ async function doAuthorizeOnStalwart(page: Page, username: string): Promise<void
 
     // Stalwart redirects to the GLPI callback, that redirects to the form.
     await expect(page).toHaveURL(glpi_form_url);
+}
+
+/**
+ * Save the SMTP+OAUTH settings form again, with the given SMTP login, and
+ * optionally force a new OAuth authorization.
+ */
+async function doResaveSmtpOauth(
+    glpi_page: GlpiPage,
+    smtp_login: string,
+    force_refresh: boolean,
+    sender: string = EMAIL
+): Promise<void>
+{
+    const page = glpi_page.page;
+    // Sign in again on Stalwart, possibly with another account.
+    await page.context().clearCookies({ domain: new URL(`https://${SMTP_HOST}`).hostname });
+
+    await doSelectStalwartProvider(page);
+    await page.getByLabel('SMTP login (optional)').fill(smtp_login);
+    await page.getByRole('textbox', { name: /^Email sender(?! (address|name))/ }).fill(sender);
+    if (force_refresh) {
+        await page.getByLabel('Force OAuth authentication refresh').check();
+    }
+    await page.getByRole('button', { name: 'Save' }).click();
 }
 
 /**
@@ -189,4 +222,34 @@ test.describe('SMTP+OAUTH with Stalwart', () => {
         await expect(page.getByLabel('SMTP login (optional)')).toHaveValue(EMAIL);
         expect(await doSendTestEmailAndGetXoauth2User(glpi_page)).toBe(EMAIL);
     });
+
+    test('Forcing a new authorization of the same account keeps the SMTP login', async ({ page }) => {
+        const glpi_page = new GlpiPage(page);
+
+        await doConfigureSmtpOauth(glpi_page, LOGIN);
+        await doAuthorizeOnStalwart(page, LOGIN);
+
+        // e.g. when the refresh token has been revoked
+        await doResaveSmtpOauth(glpi_page, LOGIN, true);
+        await doAuthorizeOnStalwart(page, LOGIN);
+
+        await expect(page.getByLabel('SMTP login (optional)')).toHaveValue(LOGIN);
+        expect(await doSendTestEmailAndGetXoauth2User(glpi_page)).toBe(LOGIN);
+    });
+
+    test('Emptying the SMTP login allows to authorize another account', async ({ page }) => {
+        const glpi_page = new GlpiPage(page);
+
+        await doConfigureSmtpOauth(glpi_page, '');
+        await doAuthorizeOnStalwart(page, EMAIL);
+        await expect(page.getByLabel('SMTP login (optional)')).toHaveValue(EMAIL);
+
+        // An empty SMTP login triggers a new authorization.
+        await doResaveSmtpOauth(glpi_page, '', false, OTHER_EMAIL);
+        await doAuthorizeOnStalwart(page, OTHER_EMAIL, OTHER_PASSWORD);
+
+        await expect(page.getByLabel('SMTP login (optional)')).toHaveValue(OTHER_EMAIL);
+        expect(await doSendTestEmailAndGetXoauth2User(glpi_page)).toBe(OTHER_EMAIL);
+    });
+
 });

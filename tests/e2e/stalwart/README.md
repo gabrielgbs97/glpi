@@ -13,6 +13,7 @@ account whose UPN differs from its primary SMTP address.
 | Primary address (`email` claim of the tokens) | `suport@example.org` |
 | Alias, used to sign in and as SMTP login | `glpi@example.org` |
 | Password | `suport-e2e-pass` |
+| Other account, used to check a change of account | `other@example.org` / `other-e2e-pass` |
 | OAuth client | `glpi-e2e` / `glpi-e2e-secret` |
 
 ## Running the tests

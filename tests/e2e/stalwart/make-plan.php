@@ -135,6 +135,21 @@ $operations = [
         ],
     ],
     [
+        // Another account, used to check that the authorized account can be changed.
+        '@type'   => 'upsert',
+        'object'  => 'Account',
+        'matchOn' => ['name'],
+        'value'   => [
+            'other' => [
+                '@type'       => 'User',
+                'name'        => 'other',
+                'domainId'    => '#domain',
+                'credentials' => (object) ['0' => ['@type' => 'Password', 'secret' => 'other-e2e-pass']],
+                'roles'       => ['@type' => 'User'],
+            ],
+        ],
+    ],
+    [
         '@type'   => 'upsert',
         'object'  => 'OAuthClient',
         'matchOn' => ['clientId'],
